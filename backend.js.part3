@@ -1,0 +1,457 @@
+// ---------- Metadata plans ----------
+
+function finalTrackMeta(base, mb, mbX, dgX, dgTrack) {
+  var title = base.title;
+  if (mb && mb.title && titleSim(base.title, mb.title) >= 0.6) title = mb.title;
+  var artist = (mb && mb.artist) || base.artist || (dgTrack && dgTrack.artist) || "";
+  var album = (mb && mb.album) || base.album || "";
+  var albumArtist = (mb && mb.albumArtist) || base.albumArtist || base.artist || "";
+  var date = (mb && mb.date) || (mbX && mbX.date) || (dgX && dgX.date) || (base.year > 0 ? String(base.year) : "");
+  var genre = (mbX && mbX.genre) || (dgX && dgX.genre) || "";
+  var label = (mbX && mbX.label) || (dgX && dgX.label) || "";
+  var catno = (mbX && mbX.catno) || (dgX && dgX.catno) || "";
+  var trackNo = mb ? mb.trackNo : (base.trackNo || 0);
+  var trackTotal = mb ? mb.trackTotal : (base.trackTotal || 0);
+  var discNo = mb ? mb.discNo : (base.discNo || 0);
+  var discTotal = mb ? mb.discTotal : (base.discTotal || 0);
+  return {
+    videoId: base.videoId,
+    file: base.file,
+    duration: base.duration || 0,
+    title: clean(title || base.title, 300),
+    artist: clean(artist, 300),
+    album: clean(album, 300),
+    albumArtist: clean(albumArtist, 300),
+    date: clean(date, 30),
+    genre: clean(genre, 80),
+    track: trackNo > 0 ? String(trackNo) + (trackTotal > 0 ? "/" + trackTotal : "") : "",
+    disc: discNo > 0 ? String(discNo) + (discTotal > 0 ? "/" + discTotal : "") : "",
+    isrc: clean(mb && mb.isrc ? mb.isrc : "", 30),
+    label: clean(label, 120),
+    catno: clean(catno, 60),
+    mbTrackId: mb && mb.mbTrackId ? mb.mbTrackId : "",
+    mbAlbumId: mb && mb.mbAlbumId ? mb.mbAlbumId : "",
+    mbArtistId: mb && mb.mbArtistId ? mb.mbArtistId : "",
+    discogsId: dgX && dgX.id ? dgX.id : "",
+    fallbackCover: base.fallbackCover || ""
+  };
+}
+
+function uniqueName(name, used) {
+  var base = name;
+  var dot = name.lastIndexOf(".");
+  var stem = dot > 0 ? name.slice(0, dot) : name;
+  var ext = dot > 0 ? name.slice(dot) : "";
+  var counter = 2;
+  while (used[name.toLowerCase()]) {
+    name = stem + " (" + counter + ")" + ext;
+    counter++;
+  }
+  used[name.toLowerCase()] = true;
+  return name;
+}
+
+function coverArtUrl(releaseId) {
+  if (!releaseId) return "";
+  return "https://coverartarchive.org/release/" + encodeURIComponent(releaseId) + "/front-500";
+}
+
+function thumbUrl(videoId) {
+  return "https://i.ytimg.com/vi/" + encodeURIComponent(videoId) + "/hqdefault.jpg";
+}
+
+async function planTrack(context, job, format, token) {
+  var videoId = job.targetId;
+  var hints = job.hints || {};
+  var info = await songInfo(context, videoId);
+  var title = (info && info.title) || clean(hints.t, 300);
+  var artist = (info && info.artist) || clean(hints.a, 300);
+  var runtime = (info && info.runtime) || (parseInt(hints.d, 10) || 0);
+  var album = clean(hints.al, 300);
+  var artwork = (info && info.artwork) || "";
+  if (!title || !album) {
+    try {
+      var query = (artist + " " + title).trim() || title || clean(hints.t, 200);
+      if (query) {
+        var rows = await searchSongs(context, query, 8);
+        var hit = null;
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].videoId === videoId) { hit = rows[i]; break; }
+        }
+        if (!hit && !title && rows.length > 0) hit = rows[0];
+        if (hit) {
+          if (!title) title = hit.title;
+          if (!artist) artist = hit.artist;
+          if (!album) album = hit.album;
+          if (!runtime) runtime = hit.duration;
+          if (!artwork) artwork = hit.thumbnail;
+        }
+      }
+    } catch (error) {}
+  }
+  if (!title) fail("not-found", "Could not read the details for this YouTube Music track.");
+
+  // MusicBrainz: first the recording, then its release.
+  var mb = null;
+  var mbX = null;
+  var release = null;
+  try {
+    var recording = await mbSearchRecording(context, title, artist);
+    var picked = null;
+    if (album) picked = await mbSearchRelease(context, album, artist, 0);
+    if (!picked && recording) picked = pickRecordingRelease(recording, album, artist);
+    if (!picked && recording) picked = pickRecordingRelease(recording, "", artist);
+    if (!picked && album) picked = await mbSearchRelease(context, title, artist, 0);
+    if (picked && picked.id) release = await mbRelease(context, picked.id);
+    if (release) {
+      mbX = releaseExtras(release);
+      mb = mbTrackFromRelease(release, {
+        recordingId: recording && recording.id ? recording.id : "",
+        title: title,
+        trackNo: 0,
+        discNo: 0
+      });
+    }
+  } catch (error) {}
+
+  // Discogs (only with a token).
+  var dgX = null;
+  var dgTrack = null;
+  if (token) {
+    try {
+      var dgRelease = await discogsFindRelease(context, token, artist, (release && release.title) || album, title);
+      if (dgRelease) {
+        dgX = discogsExtras(dgRelease);
+        dgTrack = discogsTrack(dgRelease, title, mb ? mb.trackNo : 0);
+      }
+    } catch (error) {}
+  }
+
+  var base = {
+    videoId: videoId,
+    file: "",
+    duration: runtime,
+    title: title,
+    artist: artist,
+    album: album || (dgX && dgX.title) || "",
+    albumArtist: artist,
+    year: parseInt(hints.y, 10) || 0,
+    trackNo: 0,
+    trackTotal: 0,
+    discNo: 0,
+    discTotal: 0,
+    fallbackCover: artwork || thumbUrl(videoId)
+  };
+  var meta = finalTrackMeta(base, mb, mbX, dgX, dgTrack);
+  var fileArtist = sanitizeFileName(firstArtist(meta.artist) || meta.artist || "Track", 40);
+  var fileTitle = sanitizeFileName(meta.title, 70);
+  meta.file = uniqueName(fileArtist + " - " + fileTitle + "." + format.ext, {});
+  meta.estimate = Math.max(4000, Math.round((meta.duration > 0 ? meta.duration : 210) * format.bytesPerSecond));
+  return {
+    coverUrl: coverArtUrl(release && release.id ? release.id : ""),
+    fallbackCoverUrl: base.fallbackCover,
+    tracks: [meta]
+  };
+}
+
+async function planAlbum(context, job, format, token) {
+  var hints = job.hints || {};
+  var album = await browseAlbum(context, job.targetId);
+  if (!album.tracks || album.tracks.length === 0) {
+    fail("not-found", "This album has no playable tracks on YouTube Music.");
+  }
+  var albumTitle = album.title || clean(hints.t, 300);
+  var albumArtist = album.artist || clean(hints.a, 300);
+  var albumYear = album.year || (parseInt(hints.y, 10) || 0);
+  var total = album.tracks.length;
+
+  // MusicBrainz: one release lookup covers every track of the album.
+  var release = null;
+  var mbX = null;
+  try {
+    var picked = await mbSearchRelease(context, albumTitle, albumArtist, total);
+    if (picked && picked.id) release = await mbRelease(context, picked.id);
+    if (release) mbX = releaseExtras(release);
+  } catch (error) {}
+
+  // Discogs (only with a token).
+  var dgRelease = null;
+  var dgX = null;
+  if (token) {
+    try {
+      dgRelease = await discogsFindRelease(context, token, albumArtist, albumTitle, albumTitle);
+      if (dgRelease) dgX = discogsExtras(dgRelease);
+    } catch (error) {}
+  }
+
+  var used = {};
+  var fallbackCover = album.artwork || album.tracks[0].thumbnail || thumbUrl(album.tracks[0].videoId);
+  var tracks = [];
+  for (var i = 0; i < album.tracks.length; i++) {
+    var t = album.tracks[i];
+    var trackNo = i + 1;
+    var base = {
+      videoId: t.videoId,
+      file: "",
+      duration: t.duration,
+      title: t.title,
+      artist: t.artist || albumArtist,
+      album: albumTitle,
+      albumArtist: albumArtist,
+      year: albumYear,
+      trackNo: trackNo,
+      trackTotal: total,
+      discNo: 1,
+      discTotal: 1,
+      fallbackCover: t.thumbnail || fallbackCover
+    };
+    var mb = null;
+    if (release) {
+      mb = mbTrackFromRelease(release, {
+        recordingId: "",
+        title: t.title,
+        trackNo: trackNo,
+        discNo: 0
+      });
+    }
+    var dgTrack = null;
+    if (dgRelease) {
+      try {
+        dgTrack = discogsTrack(dgRelease, t.title, trackNo);
+      } catch (error) {}
+    }
+    var meta = finalTrackMeta(base, mb, mbX, dgX, dgTrack);
+    var baseNo = mb && mb.trackNo > 0 ? mb.trackNo : trackNo;
+    var fileName = (mb && mb.discTotal > 1 ? String(mb.discNo) + "-" : "") + pad2(baseNo) + " - " + sanitizeFileName(meta.title, 70) + "." + format.ext;
+    meta.file = uniqueName(fileName, used);
+    meta.estimate = Math.max(4000, Math.round((meta.duration > 0 ? meta.duration : 210) * format.bytesPerSecond));
+    tracks.push(meta);
+  }
+  return {
+    coverUrl: coverArtUrl(release && release.id ? release.id : ""),
+    fallbackCoverUrl: fallbackCover,
+    tracks: tracks
+  };
+}
+
+async function buildPlan(context, job) {
+  var format = formatOf({ format: job.format });
+  var token = await discogsToken(context);
+  var plan = job.kind === "album"
+    ? await planAlbum(context, job, format, token)
+    : await planTrack(context, job, format, token);
+  job.plan = plan;
+  var total = 0;
+  for (var i = 0; i < plan.tracks.length; i++) total += plan.tracks[i].estimate || 0;
+  job.bytesTotal = total;
+  job.index = 0;
+  job.outputs = [];
+  job.bytesDone = 0;
+  job.tries = 0;
+}
+
+// ---------- Job records ----------
+
+function jobKey(submissionId) {
+  return "ffdl:job:" + submissionId;
+}
+
+async function loadJob(submissionId) {
+  if (!submissionId) return null;
+  try {
+    var rec = await caye.records.get({ key: jobKey(submissionId) });
+    var value = rec && rec.value ? rec.value : rec;
+    if (value && value.kind === "text" && value.text) return JSON.parse(value.text);
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
+async function saveJob(job) {
+  job.updatedAt = new Date().toISOString();
+  await caye.records.set({
+    key: jobKey(job.submissionId),
+    label: "FFmpeg Download job",
+    value: { kind: "text", text: JSON.stringify(job) }
+  });
+}
+
+function lookupIds(input) {
+  var ids = [];
+  var sub = clean(input && input.submissionId, 200);
+  var ext = clean(input && input.externalId, 240);
+  if (sub) ids.push(sub);
+  if (ext.indexOf("ffdl-") === 0) ids.push(ext.slice(5));
+  else if (ext) ids.push(ext);
+  return ids;
+}
+
+async function findJob(input) {
+  var ids = lookupIds(input);
+  for (var i = 0; i < ids.length; i++) {
+    var job = await loadJob(ids[i]);
+    if (job) return job;
+  }
+  return null;
+}
+
+function jobStateName(job) {
+  if (!job) return "unknown";
+  if (job.state === "new") return "queued";
+  if (job.state === "planning") return "resolving";
+  if (job.state === "encoding") return "downloading";
+  if (job.state === "done") return "completed";
+  if (job.state === "failed") return "failed";
+  if (job.state === "cancelled") return "cancelled";
+  return "unknown";
+}
+
+function controlsFor(job) {
+  var state = jobStateName(job);
+  if (state === "completed" || state === "failed" || state === "cancelled") {
+    return ["deleteFiles", "remove"];
+  }
+  return ["cancel", "deleteFiles", "remove"];
+}
+
+function statusFiles(job) {
+  var out = [];
+  if (!job.plan || !Array.isArray(job.plan.tracks)) return out;
+  var outputs = Array.isArray(job.outputs) ? job.outputs : [];
+  for (var i = 0; i < job.plan.tracks.length && out.length < 200; i++) {
+    var track = job.plan.tracks[i];
+    var done = i < job.index && outputs[i];
+    out.push({
+      path: track.file,
+      size: done && outputs[i] ? outputs[i].size || 0 : track.estimate || 0,
+      done: !!done
+    });
+  }
+  return out;
+}
+
+function buildStatus(job) {
+  var state = jobStateName(job);
+  var result = {
+    externalId: job.externalId,
+    state: state,
+    bytesDone: job.bytesDone || 0,
+    supportedControls: controlsFor(job)
+  };
+  var total = Math.max(job.bytesTotal || 0, job.bytesDone || 0);
+  if (total > 0) result.bytesTotal = total;
+  var files = statusFiles(job);
+  if (files.length > 0) result.files = files;
+  if (state === "failed") result.problem = job.problem || "The download failed.";
+  return result;
+}
+
+// ---------- Encoding ----------
+
+function errorText(error) {
+  if (!error) return "unknown error";
+  if (typeof error === "string") return error;
+  if (error.message) return String(error.message);
+  if (error.code) return String(error.code);
+  try {
+    return JSON.stringify(error);
+  } catch (e) {
+    return String(error);
+  }
+}
+
+function permanentToolError(message) {
+  return /(approv|denied|permission|declared|disabled|unknown tool|not found|no such tool|not allowed)/i.test(message);
+}
+
+function ffmpegProblem(run) {
+  var log = String((run && run.log) || "");
+  var lines = log.split(/\r?\n/);
+  var last = "";
+  for (var i = 0; i < lines.length; i++) {
+    var line = clean(lines[i], 300);
+    if (line) last = line;
+  }
+  if (!last) return "FFmpeg could not encode this track.";
+  return "FFmpeg failed: " + last;
+}
+
+async function fetchImageHandle(url) {
+  if (!url || url.indexOf("https://") !== 0) return null;
+  var res = await httpCall({ url: url, mode: "handle", timeoutMs: COVER_TIMEOUT_MS });
+  if (res && res.status >= 200 && res.status < 300 && res.handle && res.handle.id) return res.handle;
+  return null;
+}
+
+// Runs one encode step. Returns true when the track index moved forward.
+async function encodeNext(context, job) {
+  var plan = job.plan;
+  var format = formatOf({ format: job.format });
+  var track = plan.tracks[job.index];
+  if (!track) {
+    job.state = "done";
+    await saveJob(job);
+    return false;
+  }
+  if ((job.tries || 0) >= MAX_TOOL_TRIES) {
+    fail("unavailable", "FFmpeg did not finish \"" + track.title + "\" after " + MAX_TOOL_TRIES + " tries.");
+  }
+  job.tries = (job.tries || 0) + 1;
+  await saveJob(job);
+
+  var srcUrl = await audioPlaylistUrl(context, track.videoId);
+  if (!srcUrl) {
+    fail("unavailable", "YouTube Music did not give an audio stream for \"" + track.title + "\".");
+  }
+  var cover = await fetchImageHandle(plan.coverUrl);
+  if (!cover && plan.fallbackCoverUrl && plan.fallbackCoverUrl !== plan.coverUrl) {
+    cover = await fetchImageHandle(plan.fallbackCoverUrl);
+  }
+  if (!cover && track.fallbackCover && track.fallbackCover !== plan.fallbackCoverUrl) {
+    cover = await fetchImageHandle(track.fallbackCover);
+  }
+  if (!cover) {
+    fail("unavailable", "Could not fetch the cover art for \"" + track.title + "\".");
+  }
+
+  var outPath = joinPath(job.destination, track.file);
+  var values = format.tags === "apple"
+    ? appleValues(track, srcUrl, outPath)
+    : richValues(track, srcUrl, outPath);
+  var run = null;
+  try {
+    run = await caye.tool.run({
+      name: format.tool,
+      inputs: { cover: cover.id },
+      values: values
+    });
+  } catch (error) {
+    var message = errorText(error);
+    if (!permanentToolError(message) && job.tries < MAX_TOOL_TRIES) {
+      // Keep the job in "encoding". The next status call tries this track again.
+      return false;
+    }
+    fail("unavailable", "FFmpeg could not run: " + message);
+  }
+  if (!run || run.exitCode !== 0) {
+    fail("unavailable", ffmpegProblem(run));
+  }
+
+  var size = 0;
+  try {
+    var entry = await caye.files.stat({ path: outPath });
+    size = Number(entry && entry.size) || 0;
+  } catch (error) {}
+  job.outputs.push({ path: track.file, size: size, done: true });
+  job.bytesDone = (job.bytesDone || 0) + size;
+  job.index = job.index + 1;
+  job.tries = 0;
+  if (job.index >= plan.tracks.length) {
+    job.state = "done";
+    job.bytesTotal = job.bytesDone;
+  }
+  await saveJob(job);
+  return true;
+}
+
