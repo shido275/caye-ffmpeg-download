@@ -1,0 +1,19 @@
+name: upload release asset
+on:
+  push:
+    paths:
+      - .github/workflows/upload-asset.yml
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: attach zip to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          curl -fsSL -o ffmpeg-download.caye.zip 'https://bnvihgbrkdcbkbktnjhf.supabase.co/storage/v1/object/sign/caye-plugin-staging/ffmpeg-download.caye.zip?token=eyJraWQiOiJhODQ0MTU0Yy04ZGVlLTQ0YjEtYmVlMC1hMWUxOWMyNzY0ZWIiLCJhbGciOiJFUzI1NiJ9.eyJ1cmwiOiJjYXllLXBsdWdpbi1zdGFnaW5nL2ZmbXBlZy1kb3dubG9hZC5jYXllLnppcCIsInNjb3BlIjoiZG93bmxvYWQiLCJpYXQiOjE3OTgwMDQzNDksImV4cCI6MTc5ODAwNzk0OX0.Z_YDYMu0UGbqAZ4ZFQxWXZO65IFIpMYLfO8NDK4zp6xs7DdzkTXVdheBBRMvaIPVD3vI4jgeFhjusoF8i9pAPQ'
+          echo '094b2cd3adbd3c6907b0f739ec28ce4f4809d1af7f9ef75e05597e5bdedaa4a6  ffmpeg-download.caye.zip' | sha256sum -c -
+          gh release upload v0.2.0 ffmpeg-download.caye.zip --repo shido275/caye-ffmpeg-download
