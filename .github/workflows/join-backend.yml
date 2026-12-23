@@ -1,0 +1,22 @@
+name: join backend
+on:
+  push:
+    paths:
+      - .github/workflows/join-backend.yml
+      - backend.js.part1
+permissions:
+  contents: write
+jobs:
+  join:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: join parts
+        run: |
+          set -e
+          cat backend.js.part1 backend.js.part2 backend.js.part3 backend.js.part4 > backend.js
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add backend.js
+          git diff --cached --quiet || git commit -m Add backend.js
+          git push
