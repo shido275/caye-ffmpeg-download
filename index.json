@@ -1,0 +1,21 @@
+{
+  "publisher": "Community Author",
+  "releases": [
+    {
+      "pluginId": "com.example.ffmpegdownload",
+      "name": "FFMPEG Download",
+      "version": "0.2.0",
+      "url": "https://github.com/shido275/caye-ffmpeg-download/releases/download/v0.2.0/ffmpeg-download.caye.zip",
+      "digest": "094b2cd3adbd3c6907b0f739ec28ce4f4809d1af7f9ef75e05597e5bdedaa4a6",
+      "publisher": "Community Author",
+      "sdk": "^1.0.0",
+      "notes": "Version 0.2.0: FFmpeg is now bundled. The plugin ships its own FFmpeg programs for Windows (x64, ARM64), Linux (x64, ARM64) and macOS (Intel, Apple silicon), so users do not need to install FFmpeg. Each tool uses the binary for the server's OS and CPU, and Caye verifies its SHA-256 hash before use.",
+      "description": "Downloads music from YouTube Music, encodes it with FFmpeg, and tags it with MusicBrainz and Discogs metadata. Choose MP3, M4A or FLAC, and get cover art and tags in every file.",
+      "tags": [
+        "music",
+        "download"
+      ],
+      "icon": "https://raw.githubusercontent.com/shido275/caye-ffmpeg-download/main/assets/icon.svg"
+    }
+  ]
+}
